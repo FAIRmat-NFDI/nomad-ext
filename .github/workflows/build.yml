@@ -4,12 +4,23 @@ name: Build
 #   wheels -> one abi3 wheel per platform. Every wheel that runs on its build machine
 #             is installed into a fresh environment and tested.
 #   sdist  -> the source distribution, installed from source and tested on Linux.
-# The files are uploaded as the artifacts wheels-<os>-<target> and sdist.
-# release.yml and ci.yml (pushes to main) call this workflow. Start it by hand to check a
-# release before tagging it.
+# With `upload: true` the files are uploaded as the artifacts wheels-<os>-<target> and
+# sdist. Only release.yml sets it, as it publishes them to PyPI. ci.yml (pushes to main)
+# calls this workflow without it to check that the build works. Start it by hand to check
+# a release before tagging it.
 on:
   workflow_call:
+    inputs:
+      upload:
+        description: Upload the wheels and the sdist as artifacts
+        type: boolean
+        default: false
   workflow_dispatch:
+    inputs:
+      upload:
+        description: Upload the wheels and the sdist as artifacts
+        type: boolean
+        default: false
 
 env:
   UV_VERSION: 0.11
@@ -68,6 +79,7 @@ jobs:
           uv run --no-sync pytest
 
       - uses: actions/upload-artifact@v7
+        if: inputs.upload
         with:
           name: wheels-${{ matrix.platform.os }}-${{ matrix.platform.target }}
           path: dist
@@ -102,6 +114,7 @@ jobs:
           uv run --no-sync pytest
 
       - uses: actions/upload-artifact@v7
+        if: inputs.upload
         with:
           name: sdist
           path: dist
