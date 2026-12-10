@@ -1,0 +1,130 @@
+name: Release
+
+# Pushing a vX.Y.Z tag on main releases nomad-ext:
+#   verify  -> the tag is a release tag on main, Cargo.toml has version X.Y.Z, and
+#              uv.lock and Cargo.lock are up to date
+#   build   -> builds and tests the wheels and the sdist (build.yml)
+#   pypi    -> uploads them to PyPI (trusted publishing, environment "pypi")
+#   release -> creates the GitHub release vX.Y.Z, once everything is published
+# Every job can be re-run: existing PyPI files and an existing release are skipped.
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+
+env:
+  UV_VERSION: 0.11
+  PYTHON_VERSION: 3.12
+
+permissions: {}
+
+jobs:
+  verify:
+    name: Verify tag
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Check that the tag is a vX.Y.Z tag on main
+        run: |
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::$GITHUB_REF_NAME is not a vX.Y.Z release tag"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::Tag $GITHUB_REF_NAME points to a commit that is not on main"
+            exit 1
+          fi
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          version: ${{ env.UV_VERSION }}
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Check the version
+        shell: python
+        run: |
+          import os, sys, tomllib
+
+          version = os.environ["GITHUB_REF_NAME"].removeprefix("v")
+          package = tomllib.load(open("Cargo.toml", "rb"))["package"]
+          if package["version"] != version:
+              print(
+                  f"::error file=Cargo.toml::Cargo.toml has version "
+                  f"{package['version']}, expected {version}"
+              )
+              sys.exit(1)
+
+      - name: Check that uv.lock and Cargo.lock are up to date
+        run: |
+          uv lock --check
+          cargo metadata --locked --format-version 1 > /dev/null
+
+  build:
+    name: Build
+    needs: verify
+    uses: ./.github/workflows/build.yml
+    permissions:
+      contents: read
+
+  # Must stay in this file: PyPI's trusted publisher for nomad-ext names this
+  # workflow (release.yml) and the environment "pypi". PyPI does not accept the
+  # upload from a reusable workflow.
+  pypi:
+    name: Publish to PyPI
+    needs: build
+    runs-on: ubuntu-24.04
+    environment:
+      name: pypi
+      url: https://pypi.org/project/nomad-ext/${{ steps.version.outputs.version }}/
+    permissions:
+      id-token: write  # trusted publishing
+    steps:
+      - id: version
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+      # The only artifacts of this run are the wheels-* and sdist artifacts of build.yml.
+      - uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+          path: dist/
+
+      - name: Publish package distributions to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true
+
+  release:
+    name: GitHub release
+    needs: pypi
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "Release $TAG already exists, nothing to do."
+            exit 0
+          fi
+          version="${TAG#v}"
+          {
+            echo "- PyPI: [nomad-ext ${version}](https://pypi.org/project/nomad-ext/${version}/)"
+            echo
+          } > notes.md
+          # The generated notes (merged PRs since the last release) are appended.
+          gh release create "$TAG" --verify-tag --title "$TAG" \
+            --notes-file notes.md --generate-notes

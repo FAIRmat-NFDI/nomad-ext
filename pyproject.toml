@@ -1,0 +1,80 @@
+[build-system]
+requires = ["maturin>=1.16,<2"]
+build-backend = "maturin"
+
+[project]
+name = "nomad-ext"
+description = "Rust-based core utilities used by the nomad-lab Python package"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dynamic = ["version"]
+authors = [{ name = "The NOMAD Authors" }]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Rust",
+]
+dependencies = [
+    "bitarray",
+    "cbor2",
+    "fsspec",
+    "msgpack>=1",
+    "msgspec",
+    "universal-pathlib",
+]
+
+[project.optional-dependencies]
+s3 = ["s3fs"]
+
+[dependency-groups]
+dev = [
+    "maturin>=1.16,<2",
+    "mypy",
+    "pytest",
+    "pytest-asyncio",
+    "ruff",
+    "s3fs",
+]
+
+[project.urls]
+Homepage = "https://nomad-lab.eu"
+Source = "https://github.com/FAIRmat-NFDI/nomad-ext"
+
+[tool.maturin]
+python-source = "python"
+module-name = "nomad_ext._core"
+features = ["pyo3/extension-module"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_default_fixture_loop_scope = "function"
+asyncio_mode = "strict"
+tmp_path_retention_policy = "none"
+markers = [
+    "s3: tests that need an S3-compatible endpoint (set NOMAD_EXT_S3_ENDPOINT)",
+]
+
+[tool.ruff]
+line-length = 88
+
+[tool.ruff.lint]
+select = ["E", "F", "UP", "B", "SIM", "I"]
+ignore = ["B008", "E501"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["nomad_ext", "tests"]
+
+[tool.ruff.format]
+quote-style = "single"
+
+[tool.mypy]
+python_version = "3.11"
+ignore_missing_imports = true

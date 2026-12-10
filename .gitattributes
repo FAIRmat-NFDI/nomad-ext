@@ -1,0 +1,2 @@
+# golden archive fixtures must be stored byte-for-byte
+*.msg binary

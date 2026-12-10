@@ -1,0 +1,107 @@
+name: Build
+
+# Builds the wheels and the sdist and tests what was built:
+#   wheels -> one abi3 wheel per platform. Every wheel that runs on its build machine
+#             is installed into a fresh environment and tested.
+#   sdist  -> the source distribution, installed from source and tested on Linux.
+# The files are uploaded as the artifacts wheels-<os>-<target> and sdist.
+# release.yml and ci.yml (pushes to main) call this workflow. Start it by hand to check a
+# release before tagging it.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+env:
+  UV_VERSION: 0.11
+  PYTHON_VERSION: 3.12
+
+permissions: {}
+
+jobs:
+  wheels:
+    name: Wheels (${{ matrix.platform.os }}, ${{ matrix.platform.target }})
+    runs-on: ${{ matrix.platform.os }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - { os: ubuntu-24.04, target: x86_64, manylinux: auto, test: true }
+          - { os: ubuntu-24.04-arm, target: aarch64, manylinux: auto, test: true }
+          # Cross-compiled on an arm64 runner, so it can't be tested there.
+          - { os: macos-latest, target: x86_64, test: false }
+          - { os: macos-latest, target: aarch64, test: true }
+          - { os: windows-latest, target: x64, test: true }
+          - { os: windows-11-arm, target: aarch64, test: true }
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Build
+        uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.platform.target }}
+          manylinux: ${{ matrix.platform.manylinux || '' }}
+          args: --release --locked --out dist
+          sccache: 'true'
+
+      - name: Install uv
+        if: matrix.platform.test
+        uses: astral-sh/setup-uv@v7
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      # The test dependencies come from uv.lock. nomad-ext itself is installed from the
+      # wheel, so the tests import the built extension and not the sources in python/.
+      - name: Test the wheel
+        if: matrix.platform.test
+        shell: bash
+        run: |
+          uv sync --locked --no-install-project
+          uv pip install dist/*.whl
+          uv run --no-sync python -c "import nomad_ext, sys; assert 'site-packages' in nomad_ext.__file__, nomad_ext.__file__"
+          uv run --no-sync pytest
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wheels-${{ matrix.platform.os }}-${{ matrix.platform.target }}
+          path: dist
+
+  sdist:
+    name: Sdist
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build
+        uses: PyO3/maturin-action@v1
+        with:
+          command: sdist
+          args: --out dist
+
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Test the sdist
+        run: |
+          uv sync --locked --no-install-project
+          uv pip install dist/*.tar.gz
+          uv run --no-sync python -c "import nomad_ext, sys; assert 'site-packages' in nomad_ext.__file__, nomad_ext.__file__"
+          uv run --no-sync pytest
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sdist
+          path: dist

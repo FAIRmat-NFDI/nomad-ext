@@ -1,0 +1,203 @@
+#
+# Copyright The NOMAD Authors.
+#
+# This file is part of NOMAD. See https://nomad-lab.eu for further info.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+
+import os
+import uuid
+from io import BytesIO
+
+import pytest
+from s3fs import S3FileSystem
+from upath import UPath
+
+from nomad_ext.archive import FileInfo, LazyWriter, append, combine, dump
+from nomad_ext.archive.reader import LazyReader, LazyStats
+
+# These tests need an S3-compatible endpoint, e.g. seaweedfs started with
+# `docker run -p 8333:8333 -e AWS_ACCESS_KEY_ID=nomadext -e AWS_SECRET_ACCESS_KEY=nomadext chrislusf/seaweedfs server -s3`
+# and NOMAD_EXT_S3_ENDPOINT=http://localhost:8333.
+S3_ENDPOINT = os.getenv('NOMAD_EXT_S3_ENDPOINT')
+
+pytestmark = [
+    pytest.mark.s3,
+    pytest.mark.skipif(not S3_ENDPOINT, reason='NOMAD_EXT_S3_ENDPOINT is not set'),
+]
+
+
+@pytest.fixture(scope='session')
+def s3_client():
+    yield S3FileSystem(
+        key=os.getenv('NOMAD_EXT_S3_KEY', 'nomadext'),
+        secret=os.getenv('NOMAD_EXT_S3_SECRET', 'nomadext'),
+        client_kwargs={'endpoint_url': S3_ENDPOINT},
+    )
+
+
+@pytest.fixture(scope='function')
+def temp_bucket(s3_client):
+    bucket_name: str = f'test-bucket-{uuid.uuid4().hex}'
+
+    s3_client.mkdir(bucket_name)
+
+    yield bucket_name, s3_client
+
+    try:
+        if s3_client.exists(bucket_name):
+            s3_client.rm(bucket_name, recursive=True)
+    except Exception as e:
+        print(f'Error cleaning up bucket {bucket_name}: {e}')
+
+
+def test_connection(temp_bucket):
+    bucket_name, fs = temp_bucket
+
+    msg = 'Hello from Python!'
+
+    with fs.open(f'{bucket_name}/hello.txt', 'w') as f:
+        f.write(msg)
+
+    with fs.open(f'{bucket_name}/hello.txt', 'r') as f:
+        assert f.read() == msg
+
+
+def to_upath(target, fs: S3FileSystem):
+    return UPath(
+        f's3://{target}',
+        key=fs.key,
+        secret=fs.secret,
+        endpoint_url=fs.client_kwargs['endpoint_url'],
+    )
+
+
+@pytest.mark.parametrize('is_upath', [True, False])
+@pytest.mark.parametrize('in_memory', [True, False])
+def test_s3_write_read(temp_bucket, json_before, json_after, is_upath, in_memory):
+    bucket_name, fs = temp_bucket
+
+    target: str | UPath = f'{bucket_name}/path/{str(uuid.uuid4())}'
+    if in_memory:
+        target = UPath(f'memory://{target}')
+    elif is_upath:
+        target = to_upath(target, fs)
+
+    with LazyWriter(target, fs=fs) as writer:
+        writer.write(json_before)
+        with pytest.raises(ValueError):
+            writer.write(json_before)
+
+    dump(target, json_after, fs=fs, backend='rust')
+
+    stats = LazyStats()
+
+    with LazyReader(target, counter=stats, fs=fs) as reader:
+        assert (
+            reader.read(
+                'glossary/GlossDiv/GlossList/GlossEntry/GlossDef/GlossSeeAlso/1'
+            )
+            == 'XML'
+        )
+        assert reader.read('glossary/empty_list') == []
+        assert reader.read('glossary/none_list/0') is None
+        assert reader.read() == json_after
+        assert reader == json_after
+
+        dict_container = reader.read('glossary/GlossDiv')
+        assert len(dict_container) == 2
+        assert dict_container.get('invalid_key') is None
+        assert 'invalid_key' not in dict_container
+        assert set(dict_container.keys()) == {'title', 'GlossList'}
+        for x, _ in dict_container.items():
+            assert x in ['title', 'GlossList']
+
+        list_container = reader.read(
+            'glossary/GlossDiv/GlossList/GlossEntry/GlossDef/GlossSeeAlso'
+        )
+        assert len(list_container) == 2
+        for x in list_container:
+            assert x in ['GML', 'XML']
+        assert set(list_container) == {'GML', 'XML'}
+
+    str(stats)
+
+
+@pytest.mark.parametrize('is_remote', [True, False])
+@pytest.mark.parametrize('is_upath', [True, False])
+def test_s3_combine_append(tmpdir, temp_bucket, json_after, is_remote, is_upath):
+    bucket_name, fs = temp_bucket
+
+    target: str | UPath = f'{bucket_name}/{str(uuid.uuid4())}'
+    if is_upath:
+        target = to_upath(target, fs)
+
+    with tmpdir.as_cwd():
+        list_name = 'test_list.msg'
+        dict_name = 'test_dict.msg'
+        if is_remote:
+            list_name = f'{bucket_name}/{list_name}'
+            dict_name = f'{bucket_name}/{dict_name}'
+        s3fs = fs if is_remote else None
+
+        with LazyWriter(list_name, fs=s3fs) as writer:
+            writer.write([x for x in range(30)])
+        with LazyWriter(dict_name, fs=s3fs) as writer:
+            writer.write(json_after)
+
+        combine(target, [FileInfo(dict_name, fs=s3fs)], fs=fs)
+        combine(target, [FileInfo(list_name, fs=s3fs)], mode='a', fs=fs)
+
+        with LazyReader(target, fs=fs) as reader:
+            assert reader.read('0/glossary/title') == 'example glossary'
+            assert reader.read('1/2') == 2
+            assert reader.read('1/-1') == 29
+            assert reader.read('1/0:2') == [0, 1]
+            assert reader.read('1/:2') == [0, 1]
+            assert reader.read('1/28:') == [28, 29]
+            assert reader.read('1/24:2:30') == [24, 26, 28]
+            assert reader.read('1/:2:5') == [0, 2, 4]
+            assert reader.read('1/24:2:') == [24, 26, 28]
+            assert reader.visit('0/glossary/title') == 'example glossary'
+            assert reader.visit('1/2') == 2
+            assert reader.visit('1/-1') == 29
+            assert reader.visit('1/0:2') == [0, 1]
+            assert reader.visit('1/:2') == [0, 1]
+            assert reader.visit('1/28:') == [28, 29]
+            assert reader.visit('1/24:2:30') == [24, 26, 28]
+            assert reader.visit('1/:2:5') == [0, 2, 4]
+            assert reader.visit('1/24:2:') == [24, 26, 28]
+            with LazyReader(dict_name, fs=s3fs) as inner_reader:
+                assert reader[0] == inner_reader
+            with LazyReader(list_name, fs=s3fs) as inner_reader:
+                assert reader[1] == inner_reader
+
+        with pytest.raises(ValueError):
+            append(target, FileInfo(list_name, 'no_name', fs=s3fs), fs=fs)
+
+        with pytest.raises(ValueError):
+            combine(target, FileInfo(list_name, 'no_name', fs=s3fs), fs=fs)
+            append(target, FileInfo(list_name, 'no_name', fs=s3fs), fs=fs)
+
+        with pytest.raises(ValueError):
+            combine(target, FileInfo(list_name, 'no_name', fs=s3fs), fs=fs)
+            append(target, FileInfo(list_name, fs=s3fs), fs=fs)
+
+        with pytest.raises(ValueError):
+            combine(target, FileInfo(BytesIO(b'0' * 100), 'no_name'), fs=fs)
+
+        with pytest.raises(ValueError):
+            with open('trivial.msg', 'wb') as trivial:
+                trivial.write(b'0' * 300)
+            combine(target, FileInfo('trivial.msg', 'no_name'), fs=fs)
