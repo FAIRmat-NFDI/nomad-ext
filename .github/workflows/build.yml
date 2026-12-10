@@ -52,9 +52,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The interpreter each wheel is built with: 3.12 builds the abi3 wheel, 3.14t the
-        # cp314t one and 3.15t the abi3t one.
+        # The interpreter each wheel is built with, and the tags of that wheel.
         python: ['3.12', '3.14t', '3.15t']
+        include:
+          - { python: '3.12', wheel: cp311-abi3 }
+          - { python: 3.14t, wheel: cp314-cp314t }
+          - { python: 3.15t, wheel: cp315-abi3.abi3t }
         platform:
           - { name: linux-x86_64, os: ubuntu-24.04, target: x86_64, manylinux: auto, test: true }
           - { name: linux-aarch64, os: ubuntu-24.04-arm, target: aarch64, manylinux: auto, test: true }
@@ -75,16 +78,30 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
 
-      # The abi3 build needs no particular interpreter. The free-threaded ones name it, as
-      # `abi3` only covers interpreters with the GIL.
+      # Always name the interpreter: without `-i`, maturin builds for every interpreter it
+      # finds, and with both abi3 and abi3t enabled it makes version-specific wheels for
+      # all but 3.15. The containers have pythonX.Y in /opt/python. On macOS and Windows,
+      # plain `python` is the one from setup-python (Windows has no python3.12.exe).
       - name: Build
         uses: PyO3/maturin-action@v1
         with:
           target: ${{ matrix.platform.target }}
           manylinux: ${{ matrix.platform.manylinux || '' }}
           container: ${{ matrix.platform.container || '' }}
-          args: --release --locked --out dist ${{ endsWith(matrix.python, 't') && format('-i python{0}', matrix.python) || '' }}
+          args: --release --locked --out dist -i ${{ (endsWith(matrix.python, 't') || matrix.platform.manylinux) && format('python{0}', matrix.python) || 'python' }}
           sccache: 'true'
+
+      - name: Check the wheel
+        shell: bash
+        env:
+          WHEEL_TAG: ${{ matrix.wheel }}
+        run: |
+          ls dist
+          wheels=(dist/*.whl)
+          if [[ ${#wheels[@]} -ne 1 || "${wheels[0]}" != *-"$WHEEL_TAG"-* ]]; then
+            echo "::error::Expected exactly one $WHEEL_TAG wheel in dist/"
+            exit 1
+          fi
 
       - name: Install uv
         if: matrix.platform.test && !matrix.platform.container
