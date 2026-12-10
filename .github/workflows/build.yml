@@ -1,10 +1,13 @@
 name: Build
 
 # Builds the wheels and the sdist and tests what was built:
-#   wheels -> per platform, one abi3 wheel (CPython >= 3.11) and one wheel for
-#             free-threaded CPython 3.14 (cp314t, which has no stable ABI). Every wheel
-#             that runs on its build machine is installed into a fresh environment and
-#             tested; musllinux wheels are tested in the musllinux container.
+#   wheels -> per platform, three wheels:
+#               abi3        CPython 3.11 to 3.14 with the GIL
+#               cp314t      free-threaded CPython 3.14, which has no stable ABI
+#               abi3.abi3t  CPython >= 3.15, free-threaded or not (PEP 803)
+#             Every wheel is installed into a fresh environment and tested, the abi3t
+#             wheel on both builds of 3.15. musllinux wheels are tested in the
+#             musllinux container.
 #   sdist  -> the source distribution, installed from source and tested on Linux.
 # With `upload: true` the files are uploaded as the artifacts wheels-<platform>-<python>
 # and sdist. Only release.yml sets it, as it publishes them to PyPI. ci.yml (pushes to
@@ -25,8 +28,18 @@ on:
         default: false
 
 env:
-  UV_VERSION: 0.11
+  # 0.13 or later: earlier releases only know the 3.15 betas, which can't import abi3t
+  # extension modules.
+  UV_VERSION: 0.13
   PYTHON_VERSION: 3.12
+  # Run as `python -c "$CHECK_INSTALL" <requested python>` before the tests of a wheel or
+  # the sdist: they must import the installed package, on the requested kind of build.
+  CHECK_INSTALL: |
+    import nomad_ext, sys, sysconfig
+    print(sys.version)
+    assert 'site-packages' in nomad_ext.__file__, nomad_ext.__file__
+    free_threaded = bool(sysconfig.get_config_var('Py_GIL_DISABLED'))
+    assert free_threaded == sys.argv[1].endswith('t'), f'not Python {sys.argv[1]}'
 
 permissions: {}
 
@@ -39,8 +52,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 3.12 builds the abi3 wheel, 3.14t the free-threaded one.
-        python: ['3.12', '3.14t']
+        # The interpreter each wheel is built with: 3.12 builds the abi3 wheel, 3.14t the
+        # cp314t one and 3.15t the abi3t one.
+        python: ['3.12', '3.14t', '3.15t']
         platform:
           - { name: linux-x86_64, os: ubuntu-24.04, target: x86_64, manylinux: auto, test: true }
           - { name: linux-aarch64, os: ubuntu-24.04-arm, target: aarch64, manylinux: auto, test: true }
@@ -48,8 +62,9 @@ jobs:
           # build and the tests need. maturin-action's default musllinux images have none.
           - { name: musllinux-x86_64, os: ubuntu-24.04, target: x86_64, manylinux: musllinux_1_2, container: quay.io/pypa/musllinux_1_2_x86_64, test: true }
           - { name: musllinux-aarch64, os: ubuntu-24.04-arm, target: aarch64, manylinux: musllinux_1_2, container: quay.io/pypa/musllinux_1_2_aarch64, test: true }
-          # Cross-compiled on an arm64 runner, so it can't be tested there.
-          - { name: macos-x86_64, os: macos-latest, target: x86_64, test: false }
+          # GitHub's last Intel macOS image, supported until August 2027. Without it the
+          # wheel can only be cross-compiled on arm64, and not tested.
+          - { name: macos-x86_64, os: macos-15-intel, target: x86_64, test: true }
           - { name: macos-aarch64, os: macos-latest, target: aarch64, test: true }
           - { name: windows-x64, os: windows-latest, target: x64, test: true }
           - { name: windows-aarch64, os: windows-11-arm, target: aarch64, test: true }
@@ -60,15 +75,15 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
 
-      # The abi3 build needs no particular interpreter. The free-threaded one names it,
-      # as `abi3` only covers interpreters with the GIL.
+      # The abi3 build needs no particular interpreter. The free-threaded ones name it, as
+      # `abi3` only covers interpreters with the GIL.
       - name: Build
         uses: PyO3/maturin-action@v1
         with:
           target: ${{ matrix.platform.target }}
           manylinux: ${{ matrix.platform.manylinux || '' }}
           container: ${{ matrix.platform.container || '' }}
-          args: --release --locked --out dist ${{ matrix.python == '3.14t' && '-i python3.14t' || '' }}
+          args: --release --locked --out dist ${{ endsWith(matrix.python, 't') && format('-i python{0}', matrix.python) || '' }}
           sccache: 'true'
 
       - name: Install uv
@@ -80,14 +95,22 @@ jobs:
 
       # The test dependencies come from uv.lock. nomad-ext itself is installed from the
       # wheel, so the tests import the built extension and not the sources in python/.
+      # Installers also pick the abi3t wheel for 3.15 with the GIL, so it is tested there.
+      # Each interpreter gets its own environment: uv would keep using a free-threaded
+      # environment for a request of 3.15.
       - name: Test the wheel
         if: matrix.platform.test && !matrix.platform.container
         shell: bash
+        env:
+          PYTHONS: ${{ matrix.python == '3.15t' && '3.15t 3.15' || matrix.python }}
         run: |
-          uv sync --locked --no-install-project
-          uv pip install dist/*.whl
-          uv run --no-sync python -c "import nomad_ext, sys; assert 'site-packages' in nomad_ext.__file__, nomad_ext.__file__"
-          uv run --no-sync pytest
+          for python in $PYTHONS; do
+            export UV_PROJECT_ENVIRONMENT=".venv-$python"
+            uv sync --locked --no-install-project --python "$python"
+            uv pip install --python "$UV_PROJECT_ENVIRONMENT" dist/*.whl
+            uv run --no-sync python -c "$CHECK_INSTALL" "$python"
+            uv run --no-sync pytest
+          done
 
       # Same as above, in the musllinux image the wheel was built in. Its interpreters
       # are in /opt/python/<tag>/bin.
@@ -95,17 +118,20 @@ jobs:
         if: matrix.platform.test && matrix.platform.container
         env:
           CONTAINER: ${{ matrix.platform.container }}
-          PYTHON: python${{ matrix.python }}
+          PYTHONS: ${{ matrix.python == '3.15t' && '3.15t 3.15' || matrix.python }}
         run: |
-          docker run --rm -v "$PWD:/io" -w /io -e PYTHON -e UV_VERSION \
-            -e UV_PROJECT_ENVIRONMENT=/tmp/venv -e UV_PYTHON_DOWNLOADS=never \
+          docker run --rm -v "$PWD:/io" -w /io -e PYTHONS -e CHECK_INSTALL -e UV_VERSION \
+            -e UV_PYTHON_DOWNLOADS=never \
             "$CONTAINER" bash -euo pipefail -c '
               for bin in /opt/python/*/bin; do PATH="$PATH:$bin"; done
               python3.12 -m pip install --root-user-action=ignore "uv==${UV_VERSION}.*"
-              uv sync --locked --no-install-project --python "$PYTHON"
-              uv pip install --python /tmp/venv dist/*.whl
-              uv run --no-sync python -c "import nomad_ext, sys; assert \"site-packages\" in nomad_ext.__file__, nomad_ext.__file__"
-              uv run --no-sync pytest -p no:cacheprovider
+              for python in $PYTHONS; do
+                export UV_PROJECT_ENVIRONMENT="/tmp/venv-$python"
+                uv sync --locked --no-install-project --python "python$python"
+                uv pip install --python "$UV_PROJECT_ENVIRONMENT" dist/*.whl
+                uv run --no-sync python -c "$CHECK_INSTALL" "$python"
+                uv run --no-sync pytest -p no:cacheprovider
+              done
             '
 
       - uses: actions/upload-artifact@v7
@@ -140,7 +166,7 @@ jobs:
         run: |
           uv sync --locked --no-install-project
           uv pip install dist/*.tar.gz
-          uv run --no-sync python -c "import nomad_ext, sys; assert 'site-packages' in nomad_ext.__file__, nomad_ext.__file__"
+          uv run --no-sync python -c "$CHECK_INSTALL" "$PYTHON_VERSION"
           uv run --no-sync pytest
 
       - uses: actions/upload-artifact@v7

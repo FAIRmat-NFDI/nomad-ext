@@ -6,7 +6,7 @@ Performance-critical extensions for NOMAD implemented in Rust. The `nomad-lab` P
 pip install nomad-ext
 ```
 
-Wheels are published for Linux (glibc and musl), macOS and Windows, each for x86_64 and arm64. They cover every CPython ≥ 3.11 (abi3) and free-threaded CPython 3.14 (cp314t).
+Wheels are published for Linux (glibc and musl), macOS and Windows, each for x86_64 and arm64. They cover every CPython ≥ 3.11 (abi3), free-threaded CPython 3.14 (cp314t) and every CPython ≥ 3.15, free-threaded or not (abi3t).
 
 ## Contents
 
