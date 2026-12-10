@@ -117,13 +117,19 @@ jobs:
       # Installers also pick the abi3t wheel for 3.15 with the GIL, so it is tested there.
       # Each interpreter gets its own environment: uv would keep using a free-threaded
       # environment for a request of 3.15.
+      # setup-python only installs the free-threaded 3.15, which also has a `python3.15`
+      # that uv accepts for a request of 3.15. `+gil` excludes it, but uv only downloads
+      # the GIL build for it when it is installed explicitly.
       - name: Test the wheel
         if: matrix.platform.test && !matrix.platform.container
         shell: bash
         env:
-          PYTHONS: ${{ matrix.python == '3.15t' && '3.15t 3.15' || matrix.python }}
+          PYTHONS: ${{ matrix.python == '3.15t' && '3.15t 3.15+gil' || matrix.python }}
         run: |
           for python in $PYTHONS; do
+            if [[ "$python" == *+gil ]]; then
+              uv python install "${python%+gil}"
+            fi
             export UV_PROJECT_ENVIRONMENT=".venv-$python"
             uv sync --locked --no-install-project --python "$python"
             uv pip install --python "$UV_PROJECT_ENVIRONMENT" dist/*.whl
