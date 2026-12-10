@@ -89,7 +89,9 @@ jobs:
           manylinux: ${{ matrix.platform.manylinux || '' }}
           container: ${{ matrix.platform.container || '' }}
           args: --release --locked --out dist -i ${{ (endsWith(matrix.python, 't') || matrix.platform.manylinux) && format('python{0}', matrix.python) || 'python' }}
-          sccache: 'true'
+          # sccache has no musllinux wheels, so it can't be installed in the musllinux
+          # images.
+          sccache: ${{ matrix.platform.container && 'false' || 'true' }}
 
       - name: Check the wheel
         shell: bash
