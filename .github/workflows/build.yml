@@ -1,13 +1,15 @@
 name: Build
 
 # Builds the wheels and the sdist and tests what was built:
-#   wheels -> one abi3 wheel per platform. Every wheel that runs on its build machine
-#             is installed into a fresh environment and tested.
+#   wheels -> per platform, one abi3 wheel (CPython >= 3.11) and one wheel for
+#             free-threaded CPython 3.14 (cp314t, which has no stable ABI). Every wheel
+#             that runs on its build machine is installed into a fresh environment and
+#             tested; musllinux wheels are tested in the musllinux container.
 #   sdist  -> the source distribution, installed from source and tested on Linux.
-# With `upload: true` the files are uploaded as the artifacts wheels-<os>-<target> and
-# sdist. Only release.yml sets it, as it publishes them to PyPI. ci.yml (pushes to main)
-# calls this workflow without it to check that the build works. Start it by hand to check
-# a release before tagging it.
+# With `upload: true` the files are uploaded as the artifacts wheels-<platform>-<python>
+# and sdist. Only release.yml sets it, as it publishes them to PyPI. ci.yml (pushes to
+# main) calls this workflow without it to check that the build works. Start it by hand
+# to check a release before tagging it.
 on:
   workflow_call:
     inputs:
@@ -30,47 +32,56 @@ permissions: {}
 
 jobs:
   wheels:
-    name: Wheels (${{ matrix.platform.os }}, ${{ matrix.platform.target }})
+    name: Wheels (${{ matrix.platform.name }}, Python ${{ matrix.python }})
     runs-on: ${{ matrix.platform.os }}
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
+        # 3.12 builds the abi3 wheel, 3.14t the free-threaded one.
+        python: ['3.12', '3.14t']
         platform:
-          - { os: ubuntu-24.04, target: x86_64, manylinux: auto, test: true }
-          - { os: ubuntu-24.04-arm, target: aarch64, manylinux: auto, test: true }
+          - { name: linux-x86_64, os: ubuntu-24.04, target: x86_64, manylinux: auto, test: true }
+          - { name: linux-aarch64, os: ubuntu-24.04-arm, target: aarch64, manylinux: auto, test: true }
+          # The PyPA images run natively on each runner and come with the interpreters the
+          # build and the tests need. maturin-action's default musllinux images have none.
+          - { name: musllinux-x86_64, os: ubuntu-24.04, target: x86_64, manylinux: musllinux_1_2, container: quay.io/pypa/musllinux_1_2_x86_64, test: true }
+          - { name: musllinux-aarch64, os: ubuntu-24.04-arm, target: aarch64, manylinux: musllinux_1_2, container: quay.io/pypa/musllinux_1_2_aarch64, test: true }
           # Cross-compiled on an arm64 runner, so it can't be tested there.
-          - { os: macos-latest, target: x86_64, test: false }
-          - { os: macos-latest, target: aarch64, test: true }
-          - { os: windows-latest, target: x64, test: true }
-          - { os: windows-11-arm, target: aarch64, test: true }
+          - { name: macos-x86_64, os: macos-latest, target: x86_64, test: false }
+          - { name: macos-aarch64, os: macos-latest, target: aarch64, test: true }
+          - { name: windows-x64, os: windows-latest, target: x64, test: true }
+          - { name: windows-aarch64, os: windows-11-arm, target: aarch64, test: true }
     steps:
       - uses: actions/checkout@v7
 
       - uses: actions/setup-python@v7
         with:
-          python-version: ${{ env.PYTHON_VERSION }}
+          python-version: ${{ matrix.python }}
 
+      # The abi3 build needs no particular interpreter. The free-threaded one names it,
+      # as `abi3` only covers interpreters with the GIL.
       - name: Build
         uses: PyO3/maturin-action@v1
         with:
           target: ${{ matrix.platform.target }}
           manylinux: ${{ matrix.platform.manylinux || '' }}
-          args: --release --locked --out dist
+          container: ${{ matrix.platform.container || '' }}
+          args: --release --locked --out dist ${{ matrix.python == '3.14t' && '-i python3.14t' || '' }}
           sccache: 'true'
 
       - name: Install uv
-        if: matrix.platform.test
+        if: matrix.platform.test && !matrix.platform.container
         uses: astral-sh/setup-uv@v7
         with:
           version: ${{ env.UV_VERSION }}
-          python-version: ${{ env.PYTHON_VERSION }}
+          python-version: ${{ matrix.python }}
 
       # The test dependencies come from uv.lock. nomad-ext itself is installed from the
       # wheel, so the tests import the built extension and not the sources in python/.
       - name: Test the wheel
-        if: matrix.platform.test
+        if: matrix.platform.test && !matrix.platform.container
         shell: bash
         run: |
           uv sync --locked --no-install-project
@@ -78,10 +89,29 @@ jobs:
           uv run --no-sync python -c "import nomad_ext, sys; assert 'site-packages' in nomad_ext.__file__, nomad_ext.__file__"
           uv run --no-sync pytest
 
+      # Same as above, in the musllinux image the wheel was built in. Its interpreters
+      # are in /opt/python/<tag>/bin.
+      - name: Test the wheel (musllinux)
+        if: matrix.platform.test && matrix.platform.container
+        env:
+          CONTAINER: ${{ matrix.platform.container }}
+          PYTHON: python${{ matrix.python }}
+        run: |
+          docker run --rm -v "$PWD:/io" -w /io -e PYTHON -e UV_VERSION \
+            -e UV_PROJECT_ENVIRONMENT=/tmp/venv -e UV_PYTHON_DOWNLOADS=never \
+            "$CONTAINER" bash -euo pipefail -c '
+              for bin in /opt/python/*/bin; do PATH="$PATH:$bin"; done
+              python3.12 -m pip install --root-user-action=ignore "uv==${UV_VERSION}.*"
+              uv sync --locked --no-install-project --python "$PYTHON"
+              uv pip install --python /tmp/venv dist/*.whl
+              uv run --no-sync python -c "import nomad_ext, sys; assert \"site-packages\" in nomad_ext.__file__, nomad_ext.__file__"
+              uv run --no-sync pytest -p no:cacheprovider
+            '
+
       - uses: actions/upload-artifact@v7
         if: inputs.upload
         with:
-          name: wheels-${{ matrix.platform.os }}-${{ matrix.platform.target }}
+          name: wheels-${{ matrix.platform.name }}-${{ matrix.python }}
           path: dist
 
   sdist:
