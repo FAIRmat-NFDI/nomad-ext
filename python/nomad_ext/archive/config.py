@@ -40,6 +40,9 @@ if TYPE_CHECKING:
 
     from fsspec import AbstractFileSystem as FileSystem
 
+    # `IOBase` covers file objects such as fsspec's, which subclass it directly.
+    # typeshed declares `IOBase.read()` without a size argument for Python 3.11,
+    # so `buffer.read(size)` calls carry `ty: ignore[too-many-positional-arguments]`.
     BufferWriter: TypeAlias = BinaryIO | IOBase
     BufferReader: TypeAlias = BufferWriter | MockIO
 

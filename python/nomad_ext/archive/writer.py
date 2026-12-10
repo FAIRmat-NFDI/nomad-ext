@@ -275,33 +275,38 @@ class LazyCombiner(LazyBuffer):
                     with self._fs.open(self._buffer_or_path, 'rb') as s3_file:
                         _copy_obj(s3_file, self._buffer, True)
             else:
-                mode: str = (
+                mode: Literal['wb', 'r+b'] = (
                     'wb'
                     if not os.path.exists(self._buffer_or_path) or self._mode == 'w'
                     else 'r+b'
                 )
-                self._buffer = open(  # type: ignore
+                self._buffer = open(
                     self._buffer_or_path, mode, config.write_buffer_size
                 )
         elif isinstance(self._buffer_or_path, UPath):
-            mode_supported: bool = True
+            # stays None if the path cannot be opened seekable in this mode
+            upath_buffer: BufferWriter | None = None
             try:
-                self._buffer = self._buffer_or_path.open(
-                    'wb'
-                    if not self._buffer_or_path.exists() or self._mode == 'w'
-                    else 'r+b',
-                    config.write_buffer_size,
+                # `UPath.open` is typed as binary only for 'rb', 'wb' and 'ab'
+                upath_buffer = cast(
+                    'BufferWriter',
+                    self._buffer_or_path.open(
+                        'wb'
+                        if not self._buffer_or_path.exists() or self._mode == 'w'
+                        else 'r+b',
+                        config.write_buffer_size,
+                    ),
                 )
-                if not self._buffer.seekable():
-                    self._buffer.close()
-                    self._buffer = None
-                    mode_supported = False
+                if not upath_buffer.seekable():
+                    upath_buffer.close()
+                    upath_buffer = None
             except NotImplementedError:
-                mode_supported = False
+                pass
 
-            if not mode_supported:
+            if upath_buffer is not None:
+                self._buffer = upath_buffer
+            else:
                 self._unseekable_upath = True
-                assert self._buffer is None
                 self._buffer = _temporary_file()
                 if self._mode == 'a' and self._buffer_or_path.exists():
                     with self._buffer_or_path.open(
@@ -329,7 +334,7 @@ class LazyCombiner(LazyBuffer):
             )
 
             ini_position: int = self._buffer.tell()
-            header: bytes = self._buffer.read(sep_c)
+            header: bytes = self._buffer.read(sep_c)  # ty: ignore[too-many-positional-arguments]
 
             def _raise_invalid(msg: str):
                 self._buffer.seek(ini_position)
@@ -344,7 +349,7 @@ class LazyCombiner(LazyBuffer):
             toc_size: int = self._packer.decode(header[sep_b:sep_c].lstrip(b'\0'))
 
             self._buffer.seek(ini_position + sep_c + toc_start)
-            self._toc = self._packer.decode(self._buffer.read(toc_size)).get('t', None)
+            self._toc = self._packer.decode(self._buffer.read(toc_size)).get('t', None)  # ty: ignore[too-many-positional-arguments]
 
             if isinstance(self._toc, list):
                 if any(not isinstance(i, int) for i in self._toc):

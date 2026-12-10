@@ -133,7 +133,7 @@ class LazyItem:
 
         self._buffer.seek(start + self._offset)
 
-        return self._buffer.read(size)
+        return self._buffer.read(size)  # ty: ignore[too-many-positional-arguments]
 
     def _chunked_readb(self, start: int, end: int):
         """
@@ -149,7 +149,7 @@ class LazyItem:
         self._buffer.seek(start + self._offset)
 
         while size > 0:
-            if not (chunk := self._buffer.read(min(config.copy_chunk_size, size))):
+            if not (chunk := self._buffer.read(min(config.copy_chunk_size, size))):  # ty: ignore[too-many-positional-arguments]
                 break
 
             yield chunk
@@ -241,8 +241,8 @@ class LazyList(LazyItem):
         )
         # if None, it's a list of small objects
         self._toc: list | None = toc.get('t')
-        # if None, it comes from a combined archive
-        self._pos: list | None = toc.get('p')
+        # if empty, it comes from a combined archive
+        self._pos: list = toc.get('p') or []
         assert self._toc or self._pos, 'Invalid TOC'
         self._full_loaded: bool = False
         self._size_list: list = [0]
@@ -250,7 +250,7 @@ class LazyList(LazyItem):
         if self._toc is None:
             self._len: int = 0
             # guaranteed by the assertion above: without child TOC there are blocks
-            for size, _, _ in cast(list, self._pos):
+            for size, _, _ in self._pos:
                 self._len += size
                 self._size_list.append(self._len)
         else:
@@ -553,7 +553,7 @@ class LazyReader(LazyItem):
 
         # keep the buffer unchanged in case of failure
         original_pos: int = buffer.tell()
-        header: bytes = buffer.read(sep_c)
+        header: bytes = buffer.read(sep_c)  # ty: ignore[too-many-positional-arguments]
         buffer.seek(original_pos)
 
         try:

@@ -5,7 +5,7 @@
 Run the following from the repository root, fix any failures, and rerun:
 
 - `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings`
-- `uv run ruff check`, `uv run ruff format --check` and `uv run mypy python tests`
+- `uv run ruff check`, `uv run ruff format --check` and `uv run ty check`
 - `uv run pytest`
 
 ## Layout

@@ -61,7 +61,7 @@ def test_codec_string_and_acquire():
     assert isinstance(acquire_codec(None), LazyCodec)
 
     with pytest.raises(TypeError):
-        acquire_codec(object())
+        acquire_codec(object())  # ty: ignore[invalid-argument-type]
 
 
 @pytest.mark.parametrize(
@@ -203,15 +203,15 @@ def test_mock_io_read_speed_table():
 
 def test_dump_rejects_invalid_backend(tmp_path):
     with pytest.raises(ValueError, match='Invalid backend'):
-        dump(str(tmp_path / 'data.msg'), {}, backend='invalid')
+        dump(str(tmp_path / 'data.msg'), {}, backend='invalid')  # ty: ignore[invalid-argument-type]
 
 
 def test_combine_rejects_invalid_backend_and_mode():
     with pytest.raises(ValueError, match='Invalid backend'):
-        combine(BytesIO(), [], backend='invalid')
+        combine(BytesIO(), [], backend='invalid')  # ty: ignore[invalid-argument-type]
 
     with pytest.raises(ValueError, match='Invalid mode'):
-        combine(BytesIO(), [], mode='invalid')
+        combine(BytesIO(), [], mode='invalid')  # ty: ignore[invalid-argument-type]
 
 
 def test_dump_rust_backend_with_upath(tmp_path):
@@ -272,13 +272,13 @@ def test_copy_obj_can_rewind_destination():
 
 def test_writer_and_combiner_reject_invalid_targets():
     with pytest.raises(ValueError, match='Expecting a buffer or path'):
-        LazyWriter(123).__enter__()
+        LazyWriter(123).__enter__()  # ty: ignore[invalid-argument-type]
 
     with pytest.raises(ValueError, match='Invalid mode'):
-        LazyCombiner(BytesIO(), mode='invalid')
+        LazyCombiner(BytesIO(), mode='invalid')  # ty: ignore[invalid-argument-type]
 
     with pytest.raises(ValueError, match='Expecting a buffer or path'):
-        LazyCombiner(123).__enter__()
+        LazyCombiner(123).__enter__()  # ty: ignore[invalid-argument-type]
 
 
 def test_combine_append_with_remote_filesystem():
@@ -505,7 +505,7 @@ def test_lazy_reader_accepts_non_string_paths(tmp_path):
 
 def test_lazy_reader_rejects_invalid_inputs(tmp_path):
     with pytest.raises(ValueError, match='Expecting a buffer or path'):
-        LazyReader(123)
+        LazyReader(123)  # ty: ignore[invalid-argument-type]
 
     path = tmp_path / 'invalid.msg'
     path.write_bytes(b'not an archive' * 10)

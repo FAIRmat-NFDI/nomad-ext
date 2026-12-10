@@ -34,10 +34,15 @@ import json
 import random
 import sys
 from pathlib import Path
+from typing import Any
 
 # Settings shared with test_format_compat.py; keep both in sync.
 THRESHOLDS = (256, 4096)
-COMMON_SETTINGS = {'trivial_size': 20, 'has_set': False, 'has_tuple': False}
+COMMON_SETTINGS: dict[str, Any] = {
+    'trivial_size': 20,
+    'has_set': False,
+    'has_tuple': False,
+}
 SEED = 20261209
 ENTRY_IDS = ('entry_a', 'entry_b', 'entry_c')
 

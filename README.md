@@ -46,7 +46,7 @@ Requirements: a Rust toolchain ([rustup](https://rustup.rs)) and
 ```sh
 uv sync                    # builds the extension and installs dev dependencies
 uv run pytest              # run the tests
-uv run ruff check && uv run ruff format --check && uv run mypy python tests
+uv run ruff check && uv run ruff format --check && uv run ty check
 cargo fmt --check && cargo clippy --all-targets -- -D warnings
 ```
 
