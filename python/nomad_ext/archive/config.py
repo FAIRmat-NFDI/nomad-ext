@@ -22,12 +22,16 @@ import gc
 import os
 from dataclasses import dataclass
 from io import IOBase
+from tempfile import _TemporaryFileWrapper
 from threading import Lock
 from typing import TYPE_CHECKING, BinaryIO
 
 from nomad_ext.archive.utility import MockIO
 
-BufferWriterType = (BinaryIO, IOBase)
+# `tempfile.NamedTemporaryFile`, which is also what `TemporaryFile` is on
+# Windows, returns a `_TemporaryFileWrapper`. It delegates to a file object but
+# is not an `IOBase` subclass.
+BufferWriterType = (BinaryIO, IOBase, _TemporaryFileWrapper)
 BufferReaderType = BufferWriterType + (MockIO,)
 
 if TYPE_CHECKING:

@@ -31,7 +31,7 @@ from upath import UPath
 from nomad_ext import _core
 
 from .codec import LazyCodec
-from .config import config, get_tmp_dir
+from .config import BufferWriterType, config, get_tmp_dir
 from .reader import LazyItem, LazyReader, to_obj
 from .writer import (
     ARCHIVE_MAGIC,
@@ -178,7 +178,7 @@ class FileInfo:
             return self._fs.open(self.path)
         if isinstance(self.path, UPath):
             return self.path.open('rb')
-        if isinstance(self.path, IOBase):
+        if isinstance(self.path, BufferWriterType):
             return nullcontext(self.path)
         raise RuntimeError
 
@@ -189,7 +189,7 @@ class FileInfo:
             with self._open() as _file:
                 if not config.check_compatibility(_file.read(LazyWriter.magic_len())):
                     raise ValueError(f'Invalid file format: {self.path}.')
-        elif isinstance(self.path, IOBase):
+        elif isinstance(self.path, BufferWriterType):
             with self._open() as _file:
                 ini_pos = _file.tell()
                 magic = _file.read(LazyWriter.magic_len())

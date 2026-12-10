@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from contextlib import closing
 from io import BytesIO
-from tempfile import TemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryFile
 
 import pytest
 
@@ -34,6 +34,12 @@ BUFFER_FACTORIES = [
         id='buffered-random',
     ),
     pytest.param(lambda tmp_path: TemporaryFile(), id='temporary-file'),  # noqa: SIM115
+    # `NamedTemporaryFile` returns a wrapper that is not an `IOBase` on every
+    # platform; `TemporaryFile` does the same on Windows.
+    pytest.param(
+        lambda tmp_path: NamedTemporaryFile(dir=tmp_path),  # noqa: SIM115
+        id='named-temporary-file',
+    ),
     pytest.param(lambda tmp_path: BytesIO(), id='bytes-io'),
 ]
 

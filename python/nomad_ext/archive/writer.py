@@ -19,7 +19,6 @@
 from __future__ import annotations
 
 import os.path
-from io import IOBase
 from tempfile import TemporaryFile
 from typing import TYPE_CHECKING, cast
 
@@ -27,6 +26,7 @@ from upath import UPath
 
 from .codec import LazyCodec, acquire_codec
 from .config import (
+    BufferWriterType,
     config,
     decrement_gc_counter,
     get_tmp_dir,
@@ -198,7 +198,7 @@ class LazyWriter(LazyBuffer):
                 self._unseekable_upath = True
                 self._buffer.close()
                 self._buffer = _temporary_file()
-        elif isinstance(self._buffer_or_path, IOBase):
+        elif isinstance(self._buffer_or_path, BufferWriterType):
             self._buffer = self._buffer_or_path
         else:
             raise ValueError('Expecting a buffer or path.')
@@ -308,7 +308,7 @@ class LazyCombiner(LazyBuffer):
                         'rb', config.read_buffer_size
                     ) as source:
                         _copy_obj(source, self._buffer, True)
-        elif isinstance(self._buffer_or_path, IOBase):
+        elif isinstance(self._buffer_or_path, BufferWriterType):
             self._buffer = self._buffer_or_path
             if self._mode == 'a':
                 # need to read the header anyway
