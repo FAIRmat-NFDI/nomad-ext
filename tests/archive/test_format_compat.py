@@ -267,6 +267,8 @@ def test_named_temporary_file_target(tmp_path):
     configure(**settings, magic=LEGACY_ARCHIVE_MAGIC)
     with tempfile.NamedTemporaryFile(dir=tmp_path) as target:
         dump(target, _case_data('edge_nomad'))
-        target.flush()
-        output = Path(target.name).read_bytes()
+        # read through the same handle: Windows refuses to open the file a second
+        # time by name while it is open with delete=True
+        target.seek(0)
+        output = target.read()
     assert _sha256(output) == GOLDEN_DIGESTS['edge_nomad/python']
