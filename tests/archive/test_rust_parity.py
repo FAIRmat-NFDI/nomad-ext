@@ -19,6 +19,8 @@
 from __future__ import annotations
 
 import pytest
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
 
 from nomad_ext.archive import dump
 from nomad_ext.archive.codec import MsgspecCodec, acquire_codec
@@ -87,3 +89,43 @@ def test_small_object_parity_across_thresholds(tmp_path, monkeypatch, packer):
 
     for count in range(0, 70):
         _assert_identical_bytes(tmp_path, list(range(count)), packer)
+
+
+json_values = st.recursive(
+    st.one_of(
+        st.none(),
+        st.booleans(),
+        st.integers(min_value=-(2**63), max_value=2**64 - 1),
+        st.floats(allow_nan=True, allow_infinity=True),
+        st.text(max_size=40),
+        st.binary(max_size=40),
+        st.lists(st.floats(allow_nan=False), max_size=300),
+    ),
+    lambda children: st.one_of(
+        st.lists(children, max_size=10),
+        st.dictionaries(st.text(max_size=10), children, max_size=10),
+    ),
+    max_leaves=100,
+)
+
+
+@settings(max_examples=100, deadline=None, suppress_health_check=list(HealthCheck))
+@given(
+    data=st.dictionaries(st.text(min_size=1, max_size=10), json_values, min_size=1),
+    threshold=st.sampled_from([16, 64, 256, 4096]),
+    trivial_size=st.sampled_from([1, 20]),
+)
+def test_random_json_parity(tmp_path_factory, data, threshold, trivial_size):
+    """The Python and Rust writers produce identical bytes for random JSON-like data."""
+    tmp_path = tmp_path_factory.mktemp('parity')
+    config.small_obj_optimization_threshold = threshold
+    config.trivial_size = trivial_size
+    _assert_identical_bytes(tmp_path, data, None)
+
+
+@pytest.mark.parametrize('value', [2**64, -(2**63) - 1, object()])
+@pytest.mark.parametrize('backend', ['python', 'rust'])
+def test_unsupported_values_raise(tmp_path, backend, value):
+    """Both writers reject values that msgpack cannot represent."""
+    with pytest.raises((TypeError, OverflowError)):
+        dump(str(tmp_path / 'archive.msg'), {'value': value}, backend=backend)

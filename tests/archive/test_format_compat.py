@@ -18,16 +18,22 @@
 """
 Compatibility with archives written by the original msglc library.
 
-The fixtures in `data/` were produced by msglc 261027 (see `data/generate_fixtures.py`).
+The fixtures in `data/` were produced by msglc 261027 (see `data/generate_fixtures.py`):
+binary archives for small inputs and, in `golden_digests.json`, sha256 digests for
+larger inputs written with NOMAD's settings.
 Existing NOMAD deployments store archives in exactly this format, so nomad_ext must
 read them and, when configured with `LEGACY_ARCHIVE_MAGIC`, write byte-identical files.
 New archives differ from msglc's only in their magic bytes (`ARCHIVE_MAGIC`).
 """
 
+import hashlib
 import json
+import tempfile
 from dataclasses import fields
+from functools import cache
 from pathlib import Path
 
+import msgspec
 import pytest
 
 from nomad_ext.archive import FileInfo, combine, dump
@@ -42,8 +48,11 @@ from nomad_ext.archive.writer import (
 )
 from tests.archive.data.generate_fixtures import (
     COMMON_SETTINGS,
+    DIGEST_CASES,
+    DIGEST_KINDS,
     ENTRY_IDS,
     THRESHOLDS,
+    write_kind,
 )
 
 DATA_DIR = Path(__file__).parent / 'data'
@@ -164,3 +173,87 @@ def test_new_magic_is_the_only_difference(
     )
     combined = expected(f'combined_{threshold}.msg', 1 + len(ENTRY_IDS))
     assert target.read_bytes() == combined
+
+
+GOLDEN_DIGESTS: dict[str, str] = json.loads(
+    (DATA_DIR / 'golden_digests.json').read_text()
+)
+NX_API = {
+    'dump': dump,
+    'combine': combine,
+    'FileInfo': FileInfo,
+    'CBORCodec': CBORCodec,
+}
+
+
+@cache
+def _case_data(case: str) -> dict:
+    return DIGEST_CASES[case][1]()
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def test_golden_digests_cover_all_cases():
+    assert set(GOLDEN_DIGESTS) == {
+        f'{case}/{kind}' for case in DIGEST_CASES for kind in DIGEST_KINDS
+    }
+
+
+@pytest.mark.parametrize('kind', DIGEST_KINDS)
+@pytest.mark.parametrize('case', list(DIGEST_CASES))
+def test_write_matches_msglc_digests(tmp_path, case, kind):
+    """With NOMAD's settings and the legacy magic, the bytes equal msglc's."""
+    settings, _ = DIGEST_CASES[case]
+    configure(**settings, magic=LEGACY_ARCHIVE_MAGIC)
+    output = write_kind(NX_API, kind, _case_data(case), tmp_path / 'archive.msg')
+    assert _sha256(output) == GOLDEN_DIGESTS[f'{case}/{kind}']
+
+
+@pytest.mark.parametrize('case', list(DIGEST_CASES))
+def test_new_magic_matches_msglc_digests(tmp_path, case):
+    """With the new magic, the output differs from msglc's only in the magic bytes."""
+    settings, _ = DIGEST_CASES[case]
+    configure(**settings, magic=ARCHIVE_MAGIC)
+    output = write_kind(NX_API, 'combined', _case_data(case), tmp_path / 'archive.msg')
+    legacy = output.replace(ARCHIVE_MAGIC, LEGACY_ARCHIVE_MAGIC)
+    assert _sha256(legacy) == GOLDEN_DIGESTS[f'{case}/combined']
+
+
+@pytest.mark.parametrize('case', list(DIGEST_CASES))
+def test_golden_cases_round_trip(tmp_path, case):
+    """The golden archives decode to their input, NaN and bytes included."""
+    settings, _ = DIGEST_CASES[case]
+    configure(**settings, magic=LEGACY_ARCHIVE_MAGIC)
+    data = _case_data(case)
+    target = tmp_path / 'archive.msg'
+    write_kind(NX_API, 'rust', data, target)
+    with LazyReader(str(target)) as reader:
+        assert msgspec.msgpack.encode(reader.to_obj()) == msgspec.msgpack.encode(data)
+
+
+def test_nomad_large_uses_blocked_lists(tmp_path):
+    """`nomad_large` must exercise the blocked list layout under the 4 MiB threshold."""
+    settings, _ = DIGEST_CASES['nomad_large']
+    configure(**settings, magic=LEGACY_ARCHIVE_MAGIC)
+    target = tmp_path / 'archive.msg'
+    write_kind(NX_API, 'rust', _case_data('nomad_large'), target)
+    with LazyReader(str(target)) as reader:
+        energies = reader.read(
+            'entry_id/results/properties/electronic/dos_electronic/0/energies'
+        )
+        assert energies._toc is None  # blocks of small items, no per-item TOC
+        assert len(energies._pos) > 1
+
+
+def test_named_temporary_file_target(tmp_path):
+    """A `NamedTemporaryFile` target (as in NOMAD's bundles) gives the same bytes."""
+    settings, _ = DIGEST_CASES['edge_nomad']
+    configure(**settings, magic=LEGACY_ARCHIVE_MAGIC)
+    with tempfile.NamedTemporaryFile(dir=tmp_path) as target:
+        # accepted at runtime (`BufferWriterType`), but missing from `dump`'s annotation
+        dump(target, _case_data('edge_nomad'))  # ty: ignore[invalid-argument-type]
+        target.flush()
+        output = Path(target.name).read_bytes()
+    assert _sha256(output) == GOLDEN_DIGESTS['edge_nomad/python']

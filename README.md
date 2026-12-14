@@ -50,6 +50,16 @@ docker run --rm -p 8333:8333 -e AWS_ACCESS_KEY_ID=nomadext \
 NOMAD_EXT_S3_ENDPOINT=http://localhost:8333 uv run pytest -m s3
 ```
 
+The benchmarks in `benchmarks/` are not part of the test suite. Each one runs for
+nomad-ext and, if it is installed, msglc, so pytest-benchmark shows both side by side:
+
+```sh
+uv run --with 'msglc[msgspec]==261027' pytest benchmarks --benchmark-group-by=group
+```
+
+Add `--repodata` to include the benchmarks on conda-forge's `repodata.json` (200 MB,
+downloaded once into the pytest cache). Compare against a release build of nomad-ext.
+
 To use a local checkout of nomad-ext in a nomad-lab environment, install it in editable mode, e.g. `uv pip install -e ../nomad-ext`.
 
 ## Releasing
