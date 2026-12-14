@@ -52,6 +52,7 @@ from tests.archive.data.generate_fixtures import (
     DIGEST_KINDS,
     ENTRY_IDS,
     THRESHOLDS,
+    input_digest,
     write_kind,
 )
 
@@ -197,8 +198,21 @@ def _sha256(data: bytes) -> str:
 
 def test_golden_digests_cover_all_cases():
     assert set(GOLDEN_DIGESTS) == {
-        f'{case}/{kind}' for case in DIGEST_CASES for kind in DIGEST_KINDS
+        f'{case}/{kind}' for case in DIGEST_CASES for kind in ('input', *DIGEST_KINDS)
     }
+
+
+@pytest.mark.parametrize('case', list(DIGEST_CASES))
+def test_digest_inputs_are_platform_independent(case):
+    """
+    The generated inputs equal the ones the digests were made from.
+
+    If this fails, the digest failures of the same case come from the input, not from
+    the writer: the generator uses something whose result depends on the platform.
+    """
+    assert input_digest(_case_data(case)) == GOLDEN_DIGESTS[f'{case}/input'], (
+        f'the input of {case!r} differs on this platform; see `nomad_entry`'
+    )
 
 
 @pytest.mark.parametrize('kind', DIGEST_KINDS)

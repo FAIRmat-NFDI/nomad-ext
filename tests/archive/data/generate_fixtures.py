@@ -112,6 +112,12 @@ def nomad_entry(seed: int, n_calcs: int, array_len: int) -> dict:
     It has metadata, results with a density of states of `array_len` points and a run
     with `n_calcs` calculations (forces, stress, eigenvalues, SCF steps). The numerical
     arrays dominate the size, as in real archives.
+
+    The values must be identical on every platform, because the golden digests are
+    checked on all of them. Only `random()`, `uniform()`, `randint()` and `choices()`
+    are used: they need nothing but basic float arithmetic. `gauss()` and the other
+    distributions call `math.log`/`math.cos`, whose results differ in the last bit
+    between C math libraries (glibc, musl, macOS, Windows).
     """
     rng = random.Random(seed)
 
@@ -119,7 +125,7 @@ def nomad_entry(seed: int, n_calcs: int, array_len: int) -> dict:
         return ''.join(rng.choices('abcdefghijklmnopqrstuvwxyz_', k=k))
 
     def matrix(rows: int, cols: int, scale: float) -> list:
-        return [[rng.gauss(0, scale) for _ in range(cols)] for _ in range(rows)]
+        return [[rng.uniform(-scale, scale) for _ in range(cols)] for _ in range(rows)]
 
     n_eigen = max(array_len // 20, 1)
     return {
@@ -262,6 +268,13 @@ def write_kind(api: dict[str, Any], kind: str, data: dict, path: Path) -> bytes:
     return path.read_bytes()
 
 
+def input_digest(data: Any) -> str:
+    """Return the sha256 of a digest case's input, to tell input drift from writer bugs."""
+    import msgspec
+
+    return hashlib.sha256(msgspec.msgpack.encode(data)).hexdigest()
+
+
 def main_digests(out_dir: Path) -> None:
     """Write `golden_digests.json` with the msglc output digests of `DIGEST_CASES`."""
     import tempfile
@@ -281,6 +294,7 @@ def main_digests(out_dir: Path) -> None:
         for case, (settings, make) in DIGEST_CASES.items():
             configure(**settings)
             data = make()
+            digests[f'{case}/input'] = input_digest(data)
             for kind in DIGEST_KINDS:
                 output = write_kind(api, kind, data, Path(tmp) / f'{case}_{kind}.msg')
                 digests[f'{case}/{kind}'] = hashlib.sha256(output).hexdigest()
