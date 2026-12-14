@@ -43,7 +43,10 @@ if TYPE_CHECKING:
     # `IOBase` covers file objects such as fsspec's, which subclass it directly.
     # typeshed declares `IOBase.read()` without a size argument for Python 3.11,
     # so `buffer.read(size)` calls carry `ty: ignore[too-many-positional-arguments]`.
-    BufferWriter: TypeAlias = BinaryIO | IOBase
+    # `_TemporaryFileWrapper[bytes]` is a binary `NamedTemporaryFile` (see
+    # `BufferWriterType`), which is neither a `BinaryIO` nor an `IOBase` to type
+    # checkers.
+    BufferWriter: TypeAlias = BinaryIO | IOBase | _TemporaryFileWrapper[bytes]
     BufferReader: TypeAlias = BufferWriter | MockIO
 
 

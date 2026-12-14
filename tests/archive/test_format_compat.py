@@ -252,8 +252,7 @@ def test_named_temporary_file_target(tmp_path):
     settings, _ = DIGEST_CASES['edge_nomad']
     configure(**settings, magic=LEGACY_ARCHIVE_MAGIC)
     with tempfile.NamedTemporaryFile(dir=tmp_path) as target:
-        # accepted at runtime (`BufferWriterType`), but missing from `dump`'s annotation
-        dump(target, _case_data('edge_nomad'))  # ty: ignore[invalid-argument-type]
+        dump(target, _case_data('edge_nomad'))
         target.flush()
         output = Path(target.name).read_bytes()
     assert _sha256(output) == GOLDEN_DIGESTS['edge_nomad/python']

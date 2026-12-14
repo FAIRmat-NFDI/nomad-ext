@@ -20,9 +20,9 @@ from __future__ import annotations
 
 from collections.abc import Generator
 from contextlib import nullcontext
-from io import BytesIO, IOBase
+from io import BytesIO
 from tempfile import TemporaryDirectory
-from typing import TYPE_CHECKING, BinaryIO
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from fsspec.implementations.local import LocalFileSystem
@@ -61,11 +61,11 @@ __all__ = [
 if TYPE_CHECKING:
     from typing import Literal
 
-    from .config import FileSystem
+    from .config import BufferWriter, FileSystem
 
 
 def dump(
-    file: str | UPath | BinaryIO | IOBase,
+    file: str | UPath | BufferWriter,
     obj,
     *,
     backend: Literal['python', 'rust'] = 'python',
@@ -152,7 +152,7 @@ class FileInfo:
 
     def __init__(
         self,
-        path: str | UPath | BinaryIO | LazyReader | None,
+        path: str | UPath | BufferWriter | LazyReader | None,
         name: str | None = None,
         *,
         fs: FileSystem | None = None,
@@ -226,7 +226,7 @@ class FileInfo:
 
 
 def combine(
-    archive: str | UPath | BinaryIO | IOBase,
+    archive: str | UPath | BufferWriter,
     files: FileInfo | list[FileInfo] | Generator[FileInfo, None, None],
     *,
     mode: Literal['a', 'w'] = 'w',
@@ -286,7 +286,7 @@ def combine(
 
 
 def append(
-    archive: str | UPath | BinaryIO | IOBase,
+    archive: str | UPath | BufferWriter,
     files: FileInfo | list[FileInfo] | Generator[FileInfo, None, None],
     *,
     validate: bool = True,
